@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Weather Underground: full-width forecast (no ad rail, no Premium panel)
 // @namespace    https://github.com/DarkSky7/wu-fullwidth
-// @version      1.1.0
+// @version      1.2.0
 // @description  Hides the right-hand ad rail and the "5 more days with Premium / Go
 //               Premium" panel on wunderground.com, and stretches the 10-day forecast
 //               and its charts across the full content width.
@@ -30,7 +30,21 @@
     document.addEventListener('DOMContentLoaded', inject, { once: true });
   }
   // the extension script follows: it stamps the class/attribute the CSS keys on
-  /* WU Full Width — v1.1.0
+  /* WU Full Width — v1.2.0
+   *
+   * v1.2.0 — disable the site's `lockedTail` Chart.js plugin.
+   *   Measured 2026-12-16 on the live page (Brave, logged in, dpr 2.6): the hourly
+   *   datasets stop at ~day 9 (last x 829 of a 925px track) while the axis runs to
+   *   the end of day 10, and the chart's `lockedTail` plugin draws a flat, multi-pass
+   *   smear of the last value from there to the axis end — that smear is the "blur
+   *   across the charts in the tenth day". It is NOT a CSS filter (no element in the
+   *   page carries filter/mask-image: blur beyond `tease-days`, which wu.css hides)
+   *   and it is not a canvas ctx.filter. Once the track is halved to 10 days the
+   *   smear covers exactly the whole tenth day, which is why it became visible.
+   *   The plugin lives in the chart's `config.plugins` (id "lockedTail"); neutering
+   *   its afterDatasetsDraw and calling update('none') removes it. Verified by
+   *   pixel scan: coloured-pixel share of the last 10% of the canvas went 6.5% -> 0.5%.
+   *   Charts are re-created by the site, so this is re-applied on every schedule().
    *
    * What the site does (measured 2026-12-15 in Brave, 1075px viewport):
    *   - the 10-day strip is a horizontal scroller containing a 15-column track:
@@ -57,7 +71,7 @@
   (function () {
     'use strict';
 
-    var VERSION = '1.1.0';
+    var VERSION = '1.2.0';
     var CLASS = 'is-ad-free';
     var ATTR = 'data-wu-fullwidth';
     var TAGS = [
@@ -171,5 +185,83 @@
     try {
       window.__wuFullWidth = { version: VERSION, applied: true };
     } catch (e) {}
+  })();
+  // chart-tail.js follows: with @grant none this script runs in the PAGE world,
+  // so window.Chart is reachable and the lockedTail plugin can be neutralised.
+  /* WU Full Width — chart-tail.js  (MAIN world)
+   *
+   * Why this file exists: the site's charts are Chart.js instances living in the
+   * PAGE's JS world. A content script runs in an isolated world, so it cannot see
+   * window.Chart or the chart instance. This file is registered as a second
+   * content script with "world": "MAIN" (Chrome 111+, Firefox 128+) so it can.
+   *
+   * What it does: neuter the site's `lockedTail` Chart.js plugin. That plugin
+   * draws a flat, multi-pass smear from each dataset's last point out to the axis
+   * end. Once WU Full Width halves the track to the 10 free days, the hourly
+   * datasets (which stop ~1 day short of the axis) leave that smear covering the
+   * entire 10th day — the "blur across the charts in the tenth day".
+   *
+   * Measured 2026-12-16 (Brave 159, logged in): datasets end at x=829 on a 925px
+   * track; legend ids were forecastNightBands, fixedDaySeparators, lockedTail,
+   * freezingLine, forecastNowLine. Setting lockedTail.afterDatasetsDraw to a no-op
+   * and calling chart.update('none') drops the coloured-pixel share of the last
+   * 10% of the canvas from ~6.5% to ~0.5% (background only).
+   *
+   * The site re-creates charts on re-render and on resize, so this re-runs on a
+   * slow interval; a patched plugin is flagged and never re-updated (no redraw
+   * loop).
+   */
+  (function () {
+    'use strict';
+
+    var VERSION = '1.2.0';
+    var TAGS = [
+      'forecast-temp-dewpt-feelslike-chart',
+      'forecast-cloud-precip-humidity-chart',
+      'forecast-precip-chart',
+      'forecast-wind-chart'
+    ];
+
+    function noop() {}
+
+    function killTails() {
+      var Chart = window.Chart;
+      if (!Chart || typeof Chart.getChart !== 'function') return 0;
+      var patched = 0;
+      for (var k = 0; k < TAGS.length; k++) {
+        var host = document.querySelector(TAGS[k]);
+        if (!host) continue;
+        var canvas = host.querySelector('canvas');
+        if (!canvas) continue;
+        var inst = null;
+        try { inst = Chart.getChart(canvas); } catch (e) { continue; }
+        if (!inst || !inst.config) continue;
+        var plugins = inst.config.plugins || [];
+        var hit = false;
+        for (var i = 0; i < plugins.length; i++) {
+          var p = plugins[i];
+          if (p && p.id === 'lockedTail' && !p.__wufwNoTail) {
+            p.afterDatasetsDraw = noop;
+            p.__wufwNoTail = true;
+            hit = true;
+          }
+        }
+        if (hit) {
+          patched++;
+          try { inst.update('none'); } catch (e) {}
+        }
+      }
+      return patched;
+    }
+
+    function tick() {
+      try { killTails(); } catch (e) {}
+    }
+
+    tick();
+    setInterval(tick, 800);
+    window.addEventListener('load', tick);
+    window.addEventListener('resize', function () { setTimeout(tick, 250); }, { passive: true });
+    try { window.__wuFullWidthTail = { version: VERSION, killTails: killTails }; } catch (e) {}
   })();
 })();

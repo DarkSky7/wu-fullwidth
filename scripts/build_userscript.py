@@ -48,6 +48,9 @@ HEADER = """// ==UserScript==
   }}
   // the extension script follows: it stamps the class/attribute the CSS keys on
 {content}
+  // chart-tail.js follows: with @grant none this script runs in the PAGE world,
+  // so window.Chart is reachable and the lockedTail plugin can be neutralised.
+{tail}
 }})();
 """
 
@@ -61,7 +64,10 @@ def main() -> int:
     # unbalanced-brace SyntaxError: the leading comment meant the opening regex
     # never matched while the closing one did.)
     body = "\n".join(("  " + line) if line.strip() else line for line in js.rstrip().splitlines())
-    out = HEADER.format(version=version, css=json.dumps(css), content=body)
+    tail_js = (ROOT / "chart-tail.js").read_text(encoding="utf-8")
+    tail = "\n".join(("  " + line) if line.strip() else line
+                     for line in tail_js.rstrip().splitlines())
+    out = HEADER.format(version=version, css=json.dumps(css), content=body, tail=tail)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(out, encoding="utf-8", newline="\n")
     print("wrote %s (%d bytes)" % (OUT, len(out)))

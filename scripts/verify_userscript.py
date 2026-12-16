@@ -50,7 +50,12 @@ def main() -> int:
     print(json.dumps(on, indent=2))
     dw = float(str(on["dayWidth"]).replace("px", "") or 0)
     checks = [
-        ("userscript active on the page", on["marker"] == "1.1.0"),
+        ("userscript active on the page", on["marker"] == "1.2.0"),
+        ("every chart's lockedTail plugin is neutered",
+         bool(on.get("tailPatched")) and all(x is True for x in on["tailPatched"])),
+        ("no locked-tail smear in the last day of the temp chart",
+         (on.get("tailGapDays") is not None and on["tailGapDays"] <= 0.05)
+         or (isinstance(on.get("tailColorPct"), (int, float)) and on["tailColorPct"] <= 2.0)),
         ("site ad-free mode switched on", "is-ad-free" in on["htmlClass"]),
         ("rail gone", on["railsVisible"] == 0),
         ("Premium panel hidden", on["teaserVisible"] is False),

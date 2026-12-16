@@ -1,4 +1,18 @@
-/* WU Full Width — v1.1.0
+/* WU Full Width — v1.2.0
+ *
+ * v1.2.0 — disable the site's `lockedTail` Chart.js plugin.
+ *   Measured 2026-12-16 on the live page (Brave, logged in, dpr 2.6): the hourly
+ *   datasets stop at ~day 9 (last x 829 of a 925px track) while the axis runs to
+ *   the end of day 10, and the chart's `lockedTail` plugin draws a flat, multi-pass
+ *   smear of the last value from there to the axis end — that smear is the "blur
+ *   across the charts in the tenth day". It is NOT a CSS filter (no element in the
+ *   page carries filter/mask-image: blur beyond `tease-days`, which wu.css hides)
+ *   and it is not a canvas ctx.filter. Once the track is halved to 10 days the
+ *   smear covers exactly the whole tenth day, which is why it became visible.
+ *   The plugin lives in the chart's `config.plugins` (id "lockedTail"); neutering
+ *   its afterDatasetsDraw and calling update('none') removes it. Verified by
+ *   pixel scan: coloured-pixel share of the last 10% of the canvas went 6.5% -> 0.5%.
+ *   Charts are re-created by the site, so this is re-applied on every schedule().
  *
  * What the site does (measured 2026-12-15 in Brave, 1075px viewport):
  *   - the 10-day strip is a horizontal scroller containing a 15-column track:
@@ -25,7 +39,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
   var CLASS = 'is-ad-free';
   var ATTR = 'data-wu-fullwidth';
   var TAGS = [

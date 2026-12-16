@@ -37,6 +37,8 @@ def chromium_exe() -> str | None:
 
 MEASURE = r"""
 () => {
+  const TAGS = ['forecast-temp-dewpt-feelslike-chart', 'forecast-cloud-precip-humidity-chart',
+                'forecast-precip-chart', 'forecast-wind-chart'];
   const vis = (el) => {
     const s = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -74,6 +76,48 @@ MEASURE = r"""
   return {
     htmlClass: document.documentElement.className,
     marker: document.documentElement.getAttribute('data-wu-fullwidth'),
+    tailPatched: TAGS.map(function (t) {
+      const host = document.querySelector(t);
+      const c = host && host.querySelector('canvas');
+      const inst = c && window.Chart && window.Chart.getChart ? window.Chart.getChart(c) : null;
+      if (!inst || !inst.config) return null;
+      const ps = inst.config.plugins || [];
+      const lt = ps.filter(p => p && p.id === 'lockedTail');
+      if (!lt.length) return true;            // plugin absent = tail cannot draw
+      return lt.every(p => p.__wufwNoTail === true);
+    }),
+    tailColorPct: (function () {
+      const host = document.querySelector('forecast-temp-dewpt-feelslike-chart');
+      const c = host && host.querySelector('canvas');
+      if (!c) return null;
+      try {
+        const img = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+        const d = img.data, W = c.width, H = c.height;
+        let color = 0, n = 0;
+        for (let y = 0; y < H; y++) for (let x = Math.floor(W * 0.9); x < W; x++) {
+          const i = (y * W + x) * 4;
+          const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+          if (mx - mn > 25 && d[i + 3] > 100) color++;
+          n++;
+        }
+        return +(color / Math.max(n, 1) * 100).toFixed(2);
+      } catch (e) { return 'ERR ' + e; }
+    })(),
+    // How far the axis runs past the last hourly datum, in day-widths. The site's
+    // lockedTail plugin only draws its smear when this gap exceeds tailStepPx
+    // (3.86px); when the data reaches the axis end there is nothing to smear and
+    // the last 10% of the canvas is real data (unauthenticated runs: no gap).
+    tailGapDays: (function () {
+      const host = document.querySelector('forecast-temp-dewpt-feelslike-chart');
+      const c = host && host.querySelector('canvas');
+      const inst = c && window.Chart && window.Chart.getChart ? window.Chart.getChart(c) : null;
+      if (!inst || !inst.scales || !inst.scales.x || !inst.data) return null;
+      const xs = inst.data.datasets[0].data;
+      if (!xs || !xs.length) return null;
+      const lastX = xs[xs.length - 1].x, max = inst.scales.x.max;
+      const dw = parseFloat(getComputedStyle(host).getPropertyValue('--day-width')) || 1;
+      return +(((max - lastX) / dw).toFixed(3));
+    })(),
     rails: rail.length,
     railsVisible: rail.filter(vis).length,
     mainW: main ? W(main) : null,
@@ -140,7 +184,12 @@ def main() -> int:
 
     dw = float(str(on["dayWidth"]).replace("px", "") or 0)
     checks = [
-        ("extension is active on the page", on["marker"] == "1.1.0"),
+        ("extension is active on the page", on["marker"] == "1.2.0"),
+        ("every chart's lockedTail plugin is neutered",
+         bool(on.get("tailPatched")) and all(x is True for x in on["tailPatched"])),
+        ("no locked-tail smear in the last day of the temp chart",
+         (lambda: (on.get("tailGapDays") is not None and on["tailGapDays"] <= 0.05)
+                  or (isinstance(on.get("tailColorPct"), (int, float)) and on["tailColorPct"] <= 2.0))()),
         ("site ad-free mode switched on", "is-ad-free" in on["htmlClass"]),
         ("control run had no extension", off["marker"] is None),
         ("rail visible without extension", off["railsVisible"] > 0),
