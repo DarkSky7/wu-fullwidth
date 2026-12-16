@@ -17,5 +17,10 @@
       "run_at": "document_start",
       "all_frames": false
     }
-  ]
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "wu-fullwidth@landis.cc"
+    }
+  }
 }
