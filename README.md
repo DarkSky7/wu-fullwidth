@@ -63,15 +63,43 @@ now reads as: 10 forecast days + the Premium panel at the right end, no gap.
 `scripts/verify.py` asserts this (`strip still fills the band`), because the
 obvious "also block the Go Premium panel" tweak is the one that breaks the row.
 
-## Install (Chromium, unpacked)
+## Install
 
-Loaded straight from this repo — the Chromium desktop shortcut's
-`--load-extension` list now ends with `F:\Documents\GitHub\wu-fullwidth`
-(added 2026-12-15). It takes effect on the next Chromium launch. No copy lives
-in `D:\Programs\Chromium\local-ext`, so there is no second build to drift.
+**Chromium** — loaded straight from this repo: the Chromium desktop shortcut's
+`--load-extension` list ends with `F:\Documents\GitHub\wu-fullwidth` (added
+2026-12-15).
 
-Manual equivalent: `chrome://extensions` → Developer mode → **Load unpacked** →
-`F:\Documents\GitHub\wu-fullwidth`.
+**Brave** — same mechanism, added 2026-12-15. All four taskbar / Quick-Launch
+Brave shortcuts now point at the live install
+(`C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe`, 159.x) and
+pass:
+
+```
+--force-color-profile=display-p3-d65 --remote-debugging-port=9223
+--load-extension=F:\Documents\GitHub\yt-vp9-preference,F:\Documents\GitHub\wu-fullwidth
+```
+
+Two things that were wrong before this and are worth knowing:
+
+- `D:\Programs\Brave\Application\brave.exe` is a **stale 155.1.97.59** copy; the
+  profile (`%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data`, last used by
+  159) is current. A pin pointing at the old binary is the likely reason Brave
+  looked "down".
+- `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Brave.lnk` needs admin
+  to edit and still carries no flags. Launching from a taskbar pin (or from an
+  already-running Brave) loads the extension; only a cold start from that Start
+  Menu entry would miss it.
+
+No copy lives in `D:\Programs\Chromium\local-ext` or anywhere else, so there is
+no second build to drift.
+
+Manual equivalent: `brave://extensions` (or `chrome://extensions`) → Developer
+mode → **Load unpacked** → `F:\Documents\GitHub\wu-fullwidth`.
+
+Note `chrome.management`-style dev flags are not needed: `--load-extension` is
+what already loads `yt-vp9-preference` in Brave, and `Extensions.loadUnpacked`
+over CDP re-registers the same way (location 8 — session, re-supplied by the
+shortcut flags each launch).
 
 ## Firefox / Zen
 
