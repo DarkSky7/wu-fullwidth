@@ -1,6 +1,8 @@
 # Store listing text — WU Full Width 1.1.0
 
-Paste-ready. Same words for AMO, Chrome Web Store and Greasy Fork; trim per field cap.
+Paste-ready. Same words for AMO and Greasy Fork; trim per field cap. The Chrome Web Store
+channel was dropped (the $5 developer registration was declined), so its questionnaire
+below is reference only.
 
 ## Name
 WU Full Width
@@ -36,7 +38,7 @@ English (en-US)
 ## Website / support
 https://github.com/DarkSky7/wu-fullwidth
 
-## Privacy practices (Chrome Web Store questionnaire)
+## Privacy practices (reference — Chrome Web Store channel dropped; useful for AMO review)
 - Single purpose: restyle wunderground.com forecast pages to full width and hide the ad
   rail / Premium panel.
 - Does it collect user data? **No** — nothing is transmitted or stored; the script reads
