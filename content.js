@@ -1,53 +1,142 @@
-/* WU Full Width — content script (wunderground.com only).
+/* WU Full Width — v1.1.0
  *
- * Mechanism: the site already has an "ad-free" layout mode keyed on
- * html.is-ad-free (see its ad-slot.css: every ad rail and <ad-slot> is
- * display:none !important under that class).  We switch that mode on, and set
- * our own data-wu-fullwidth attribute so wu.css can collapse the rail even if
- * the site's class name changes.
+ * What the site does (measured 2026-12-15 in Brave, 1075px viewport):
+ *   - the 10-day strip is a horizontal scroller containing a 15-column track:
+ *     10 free days + <premium-tease> (5 blurred locked days + the "5 more days
+ *     with Premium / Go Premium" panel) — and the charts reserve the same
+ *     15-day track, drawn at --day-width px per day.
+ *   - <premium-tease> reads data-locked-days="5" and the chart base view's
+ *     measureDayCount() = forecast-grid items (10) + that locked count.
  *
- * The site's own JS may toggle the class (it owns it for subscribers), so the
- * setting is re-asserted if it is ever removed.
+ * So hiding the panel alone leaves a 5-column hole. This does the three-part
+ * fix that halves the track to the 10 free days:
+ *   1. wu.css hides <premium-tease>, registers --day-width as a <length> so the
+ *      computed value is a real px number (the chart does
+ *      parseFloat(getComputedStyle(...).getPropertyValue('--day-width')) — a
+ *      raw calc() string would parse to NaN and fall back to 120), and sets
+ *      --day-width = (container - 2 gutters) / 10.
+ *   2. this script pins data-locked-days="0" so measureDayCount() returns 10.
+ *   3. the chart elements cache DAY_WIDTH_PX and dayCount at connect time, so
+ *      they are re-mounted (remove + re-insert in place) whenever the cached
+ *      values disagree with the current day width / 10 days. Re-inserting the
+ *      same element does NOT re-run the constructor, hence the cache reset on
+ *      the instance first — without it dayCount stays at the stale 15.
  */
 (function () {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   var CLASS = 'is-ad-free';
   var ATTR = 'data-wu-fullwidth';
+  var TAGS = [
+    'forecast-temp-dewpt-feelslike-chart',
+    'forecast-cloud-precip-humidity-chart',
+    'forecast-precip-chart',
+    'forecast-wind-chart'
+  ];
+  var FREE_DAYS = 10;
 
-  function apply() {
-    var el = document.documentElement;
-    if (!el) return false;
+  function root() {
+    return document.documentElement;
+  }
+
+  function stamp() {
+    var el = root();
+    if (!el) return;
     if (!el.classList.contains(CLASS)) el.classList.add(CLASS);
     if (el.getAttribute(ATTR) !== VERSION) el.setAttribute(ATTR, VERSION);
-    watch(el);
-    return true;
   }
 
-  var watched = null;
-  function watch(el) {
-    if (watched === el || typeof MutationObserver === 'undefined') return;
-    watched = el;
-    new MutationObserver(function () {
-      if (!el.classList.contains(CLASS)) el.classList.add(CLASS);
-      if (el.getAttribute(ATTR) !== VERSION) el.setAttribute(ATTR, VERSION);
-    }).observe(el, { attributes: true, attributeFilter: ['class', ATTR] });
+  function killTeaser() {
+    var list = document.querySelectorAll('premium-tease');
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].getAttribute('data-locked-days') !== '0') {
+        list[i].setAttribute('data-locked-days', '0');
+      }
+    }
   }
 
-  // Debug hook: lets a probe read the running build off the page instead of
-  // grepping the repo.
-  try {
-    window.__wuFullWidth = { version: VERSION, applied: false };
-  } catch (e) {}
+  function syncCharts() {
+    for (var k = 0; k < TAGS.length; k++) {
+      var c = document.querySelector(TAGS[k]);
+      if (!c || !c.isConnected) continue;
+      var want = parseFloat(getComputedStyle(c).getPropertyValue('--day-width'));
+      if (!(want > 0)) continue;
+      var have = c.DAY_WIDTH_PX || 0;
+      var days = c.dayCountCache;
+      if (Math.abs(have - want) > 0.5 || days !== FREE_DAYS) {
+        c.dayCountCache = 0;   // force measureDayCount() to re-read the DOM
+        c.DAY_WIDTH_PX = 0;
+        var p = c.parentElement, next = c.nextSibling;
+        c.remove();
+        p.insertBefore(c, next);  // triggers connectedCallback -> re-measure
+      }
+    }
+  }
 
-  if (!apply()) {
-    // documentElement not created yet — retry as soon as it exists.
+  var timer = null;
+  function schedule(ms) {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function () {
+      timer = null;
+      stamp();
+      killTeaser();
+      syncCharts();
+    }, ms || 80);
+  }
+
+  var watchedRoot = null, observer = null;
+  function watch() {
+    var el = root();
+    if (!el || watchedRoot === el || typeof MutationObserver === 'undefined') return;
+    watchedRoot = el;
+    observer = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var m = muts[i];
+        if (m.type === 'attributes' && m.attributeName === 'class') {
+          stamp();
+        } else {
+          schedule();
+        }
+      }
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ['class'] });
+    observer.observe(el, { childList: true, subtree: true });
+    observer.observe(document, { childList: true, subtree: true });
+  }
+
+  // The site reads --day-width once at connect time and caches the day count, so
+  // a viewport resize needs the same re-sync.
+  var rTimer = null;
+  window.addEventListener('resize', function () {
+    if (rTimer) clearTimeout(rTimer);
+    rTimer = setTimeout(function () { rTimer = null; killTeaser(); syncCharts(); }, 220);
+  }, { passive: true });
+
+  function init() {
+    stamp();
+    watch();
+    schedule(0);
+    setTimeout(function () { schedule(0); }, 400);
+    setTimeout(function () { schedule(0); }, 1500);
+    setTimeout(function () { schedule(0); }, 4000);
+  }
+
+  if (!root()) {
     var tries = 0;
     var t = setInterval(function () {
-      if (apply() || ++tries > 200) clearInterval(t);
+      if (root()) { clearInterval(t); init(); }
+      else if (++tries > 200) clearInterval(t);
     }, 10);
-    document.addEventListener('DOMContentLoaded', apply, { once: true });
+  } else {
+    init();
   }
-  if (window.__wuFullWidth) window.__wuFullWidth.applied = true;
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { schedule(0); }, { once: true });
+  }
+  window.addEventListener('load', function () { schedule(0); }, { once: true });
+
+  try {
+    window.__wuFullWidth = { version: VERSION, applied: true };
+  } catch (e) {}
 })();

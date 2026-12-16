@@ -50,18 +50,38 @@ the site's markup.
 (176 px outer margin each side at 1600), which is the site's own design and is
 left alone.
 
-### What is deliberately NOT hidden
+### v1.1.0 — the Premium panel goes too (measured in Brave, 1075px viewport)
 
-`<premium-tease>` — the blurred **"5 more days with Premium / Go Premium"**
-panel. Measured: it is not an overlay. It fills the last 5 of the strip's 15
-`--day-width` columns (`--tease-left: calc(10 * var(--day-width))`), and the
-charts reserve the same 15-day axis, so the 10 free days plot over 10/15 of the
-canvas. Hiding the panel leaves a blank five-column gap in the forecast row.
-With the rail gone the 15 columns happen to fit the band exactly, so the strip
-now reads as: 10 forecast days + the Premium panel at the right end, no gap.
+At v1.0.0 the panel was kept because it filled the last 5 of a 15-column track.
+In Brave at 1075px the band is 1028px, so that 15-column track (1200px) overflows
+and the panel showed as a clipped sliver — "thinner but still there".
 
-`scripts/verify.py` asserts this (`strip still fills the band`), because the
-obvious "also block the Go Premium panel" tweak is the one that breaks the row.
+What the site actually does (from its own `ten-day.js` / chart base view):
+
+- the strip is a horizontal scroller with a 15-column track: 10 free days +
+  `<premium-tease>` (5 blurred locked days + the "5 more days with Premium /
+  Go Premium" panel);
+- the charts draw the same track: `trackWidth = dayCount * DAY_WIDTH_PX`, where
+  `dayCount = forecast-grid items (10) + premium-tease[data-locked-days]` and
+  `DAY_WIDTH_PX = parseFloat(getComputedStyle(el).getPropertyValue('--day-width'))`.
+
+v1.1.0 halves the track to the 10 free days in three parts:
+
+1. `wu.css` hides `<premium-tease>`, registers `--day-width` as an `@property`
+   `<length>` (so the computed value is a resolved px number — an unregistered
+   `calc()` string parses to NaN and the chart falls back to 120), and sets
+   `--day-width: calc((100cqw - 2 * var(--chart-gutter)) / 10)`.
+2. `content.js` pins `data-locked-days="0"` on the panel so `measureDayCount()`
+   returns 10.
+3. the chart elements cache `DAY_WIDTH_PX` and `dayCount` at connect time, so
+   the script re-mounts them (remove + re-insert in place, resetting the two
+   instance caches first) whenever they disagree with the current day width or
+   with 10 days. Same on `resize`, because the day width comes from `100cqw`.
+
+Measured after (Brave, live, extension reloaded over CDP): 10 columns × 94 px
+ending at the band's inner right edge, chart 940 px = 10 × day width, temperature
+line fills **99.6%** of the canvas, strip has no overflow. Playwright run at
+1600 px: **16/16 checks**, same invariants.
 
 ## Install
 

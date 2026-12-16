@@ -1,16 +1,33 @@
-/* WU Full Width — fallback rules.
+/* WU Full Width — layout rules.
  *
- * Weather Underground ships its own ad-free layout at
- *   html.is-ad-free .location-band-sidebar { display: none !important }
- * (wu-static/css/ad-slot.7ab1ec0f.css).  content.js turns that mode on, which is
- * why the page reflows correctly: .location-band is display:flex and
- * .location-band-main is flex:1;min-width:0, so removing the rail lets the
- * forecast and charts take the whole width.
+ * The site's own ad-free mode (html.is-ad-free, see its ad-slot.css) removes
+ * the right-hand ad rail; .location-band-main is flex:1 so the band widens to
+ * the full container. content.js turns that mode on.
  *
- * These rules exist so the page still works if the site renames that class or
- * drops the rule: they key on OUR attribute and collapse the ad-only rail plus
- * the reserved ad box (which carries --ad-reserve-w:20em;--ad-reserve-h:37.5em).
+ * Beyond that, measured in Brave 2026-12-15:
+ *   - the 10-day strip is a 15-column horizontal track: 10 free days +
+ *     <premium-tease> (5 blurred locked days + the "5 more days with Premium /
+ *     Go Premium" panel), and the charts draw the same 15-day track at
+ *     --day-width px per day (base view: trackWidth = dayCount * DAY_WIDTH_PX,
+ *     dayCount = grid items + premium-tease data-locked-days).
+ *   - so hiding the panel alone leaves a 5-column hole, and at a narrow
+ *     viewport (Brave, 1075px) the 15-column track overflows the band and the
+ *     panel shows up as a clipped sliver — "the Premium ad got thinner".
+ *
+ * Fix: drop the panel and halve the track to the 10 free days, sized so the
+ * ten columns exactly fill the band.
  */
+
+/* The chart reads --day-width with parseFloat(getComputedStyle(...)), which is
+ * NaN for an unregistered calc() custom property. Registering it as a <length>
+ * makes the computed value a resolved px number. */
+@property --day-width {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 80px;
+}
+
+/* Collapse the ad rail (fallback for html.is-ad-free, in case it is renamed). */
 html[data-wu-fullwidth] .location-band-sidebar,
 html[data-wu-fullwidth] .location-sidebar,
 html[data-wu-fullwidth] .dashboard-sidebar,
@@ -20,8 +37,15 @@ html[data-wu-fullwidth] .wundermap-sidebar,
 html[data-wu-fullwidth] ad-slot.medium-rectangle {
   display: none !important;
 }
-/* NOTE: do NOT hide <premium-tease>.  Measured 2026-12-15: it is not an
- * overlay — it fills the last 5 of the strip's 15 day columns (its own
- * --tease-left: calc(10 * var(--day-width))), and the charts reserve the same
- * 15-day axis.  Hiding it leaves a blank five-column gap in the forecast row.
- */
+
+/* The "5 more days with Premium / Go Premium" panel and its 5 locked columns. */
+html[data-wu-fullwidth] premium-tease {
+  display: none !important;
+}
+
+/* Ten free days fill the band: (container - 2 chart gutters) / 10.
+ * .location-band-main is the inline-size container (today-content), so 100cqw
+ * is the band width; the charts live between the two --chart-gutter columns. */
+html[data-wu-fullwidth] forecast-ten-day-view {
+  --day-width: calc((100cqw - 2 * var(--chart-gutter)) / 10) !important;
+}
