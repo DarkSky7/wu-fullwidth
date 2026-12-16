@@ -118,6 +118,20 @@ MEASURE = r"""
       const dw = parseFloat(getComputedStyle(host).getPropertyValue('--day-width')) || 1;
       return +(((max - lastX) / dw).toFixed(3));
     })(),
+    // v1.3.0: the chart's time origin must be the strip's first day column.
+    origin: (function () {
+      const host = document.querySelector('forecast-temp-dewpt-feelslike-chart');
+      const grid = document.querySelector('forecast-ten-day-view forecast-grid');
+      if (!host || !grid) return null;
+      const el = grid.querySelector('forecast-grid-item .date');
+      const m = el ? /(\d{1,2})\s*\/\s*(\d{1,2})/.exec(el.textContent || '') : null;
+      const want = m ? Date.UTC(new Date().getFullYear(), +m[1] - 1, +m[2]) : null;
+      const got = host.stripStartUtcMs;
+      return {gridDate: el ? el.textContent.trim() : null,
+              want: want ? new Date(want).toISOString() : null,
+              got: got ? new Date(got).toISOString() : null,
+              aligned: want !== null && got === want};
+    })(),
     rails: rail.length,
     railsVisible: rail.filter(vis).length,
     mainW: main ? W(main) : null,
@@ -138,6 +152,32 @@ MEASURE = r"""
     scan,
     title: document.title,
   };
+}
+"""
+
+
+ALIGN_SIM = r"""
+() => {
+  // Simulate the site's own off-by-one: origin one day late and every point one
+  // column to the left (exactly the live state measured 2026-12-16), then let
+  // the extension's own patchCharts() repair it. Proves the correction works on
+  // a page that does NOT naturally have the bug (a fresh load is already aligned).
+  const host = document.querySelector('forecast-temp-dewpt-feelslike-chart');
+  const c = host && host.querySelector('canvas');
+  const inst = c && window.Chart ? window.Chart.getChart(c) : null;
+  if (!host || !inst) return JSON.stringify({err: 'no chart'});
+  const dw = host.DAY_WIDTH_PX;
+  const DAY = 86400000;
+  host.stripStartCache = host.stripStartUtcMs + DAY;
+  for (const ds of inst.data.datasets) for (const p of ds.data) p.x -= dw;
+  inst.update('none');
+  const gap = () => +((inst.scales.x.max - inst.data.datasets[0].data.slice(-1)[0].x) / dw).toFixed(3);
+  const before = gap();
+  const api = window.__wuFullWidthTail;
+  const n = api && api.patchCharts ? api.patchCharts() : -1;
+  const after = gap();
+  return JSON.stringify({before: before, after: after, patched: n,
+                         originNow: new Date(host.stripStartUtcMs).toISOString()});
 }
 """
 
@@ -167,6 +207,11 @@ def run(pw, with_ext: bool) -> dict:
     # let the extension's re-sync (which re-mounts the charts) settle
     page.wait_for_timeout(12000)
     data = page.evaluate(MEASURE)
+    if with_ext:
+        try:
+            data["alignSim"] = json.loads(page.evaluate(ALIGN_SIM))
+        except Exception as exc:                        # noqa: BLE001
+            data["alignSim"] = {"err": str(exc)}
     SHOTS.mkdir(parents=True, exist_ok=True)
     shot = SHOTS / f"wu-{tag}.png"
     page.screenshot(path=str(shot), full_page=False)
@@ -184,7 +229,14 @@ def main() -> int:
 
     dw = float(str(on["dayWidth"]).replace("px", "") or 0)
     checks = [
-        ("extension is active on the page", on["marker"] == "1.2.0"),
+        ("extension is active on the page", on["marker"] == "1.3.0"),
+        ("chart origin == the strip's first day column",
+         bool(on.get("origin")) and on["origin"].get("aligned") is True),
+        ("a simulated one-day origin drift is repaired by the extension",
+         bool(on.get("alignSim")) and on["alignSim"].get("before", 0) >= 0.9
+         and on["alignSim"].get("after", 9) <= 0.2),
+        ("chart data reaches the end of the 10-day axis",
+         isinstance(on.get("tailGapDays"), (int, float)) and on["tailGapDays"] <= 0.2),
         ("every chart's lockedTail plugin is neutered",
          bool(on.get("tailPatched")) and all(x is True for x in on["tailPatched"])),
         ("no locked-tail smear in the last day of the temp chart",

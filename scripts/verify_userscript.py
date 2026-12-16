@@ -41,6 +41,10 @@ def main() -> int:
             pass
         page.wait_for_timeout(12000)
         on = page.evaluate(V.MEASURE)
+        try:
+            on["alignSim"] = json.loads(page.evaluate(V.ALIGN_SIM))
+        except Exception as exc:                        # noqa: BLE001
+            on["alignSim"] = {"err": str(exc)}
         V.SHOTS.mkdir(parents=True, exist_ok=True)
         shot = V.SHOTS / "wu-userscript.png"
         page.screenshot(path=str(shot))
@@ -50,7 +54,14 @@ def main() -> int:
     print(json.dumps(on, indent=2))
     dw = float(str(on["dayWidth"]).replace("px", "") or 0)
     checks = [
-        ("userscript active on the page", on["marker"] == "1.2.0"),
+        ("userscript active on the page", on["marker"] == "1.3.0"),
+        ("chart origin == the strip's first day column",
+         bool(on.get("origin")) and on["origin"].get("aligned") is True),
+        ("a simulated one-day origin drift is repaired by the userscript",
+         bool(on.get("alignSim")) and on["alignSim"].get("before", 0) >= 0.9
+         and on["alignSim"].get("after", 9) <= 0.2),
+        ("chart data reaches the end of the 10-day axis",
+         isinstance(on.get("tailGapDays"), (int, float)) and on["tailGapDays"] <= 0.2),
         ("every chart's lockedTail plugin is neutered",
          bool(on.get("tailPatched")) and all(x is True for x in on["tailPatched"])),
         ("no locked-tail smear in the last day of the temp chart",
