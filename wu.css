@@ -1,0 +1,27 @@
+/* WU Full Width — fallback rules.
+ *
+ * Weather Underground ships its own ad-free layout at
+ *   html.is-ad-free .location-band-sidebar { display: none !important }
+ * (wu-static/css/ad-slot.7ab1ec0f.css).  content.js turns that mode on, which is
+ * why the page reflows correctly: .location-band is display:flex and
+ * .location-band-main is flex:1;min-width:0, so removing the rail lets the
+ * forecast and charts take the whole width.
+ *
+ * These rules exist so the page still works if the site renames that class or
+ * drops the rule: they key on OUR attribute and collapse the ad-only rail plus
+ * the reserved ad box (which carries --ad-reserve-w:20em;--ad-reserve-h:37.5em).
+ */
+html[data-wu-fullwidth] .location-band-sidebar,
+html[data-wu-fullwidth] .location-sidebar,
+html[data-wu-fullwidth] .dashboard-sidebar,
+html[data-wu-fullwidth] .home-sidebar,
+html[data-wu-fullwidth] .maps-sidebar,
+html[data-wu-fullwidth] .wundermap-sidebar,
+html[data-wu-fullwidth] ad-slot.medium-rectangle {
+  display: none !important;
+}
+/* NOTE: do NOT hide <premium-tease>.  Measured 2026-12-15: it is not an
+ * overlay — it fills the last 5 of the strip's 15 day columns (its own
+ * --tease-left: calc(10 * var(--day-width))), and the charts reserve the same
+ * 15-day axis.  Hiding it leaves a blank five-column gap in the forecast row.
+ */

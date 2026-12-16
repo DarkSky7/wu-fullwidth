@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "WU Full Width",
+  "version": "1.0.0",
+  "description": "Removes the right-hand ad / 'Go Premium' rail on Weather Underground so forecasts and charts run the full page width.",
+  "content_scripts": [
+    {
+      "matches": ["https://*.wunderground.com/*"],
+      "css": ["wu.css"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}
