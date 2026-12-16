@@ -118,19 +118,35 @@ MEASURE = r"""
       const dw = parseFloat(getComputedStyle(host).getPropertyValue('--day-width')) || 1;
       return +(((max - lastX) / dw).toFixed(3));
     })(),
-    // v1.3.0: the chart's time origin must be the strip's first day column.
-    origin: (function () {
+    // v1.4.0: the chart's x mapping must be the SITE's own: every point's x is
+    // ((Date.UTC(its local day) - stripStartUtcMs)/DAY + hourFraction) * dayWidth,
+    // with stripStartUtcMs anchored on the first FORECAST hour. p.ts is a real
+    // epoch, so the local date parts are what the site treats as fake-UTC.
+    // The extension must never move this (v1.3.0 did, and shifted every trace a
+    // day to the right; reverted).
+    anchor: (function () {
       const host = document.querySelector('forecast-temp-dewpt-feelslike-chart');
-      const grid = document.querySelector('forecast-ten-day-view forecast-grid');
-      if (!host || !grid) return null;
-      const el = grid.querySelector('forecast-grid-item .date');
-      const m = el ? /(\d{1,2})\s*\/\s*(\d{1,2})/.exec(el.textContent || '') : null;
-      const want = m ? Date.UTC(new Date().getFullYear(), +m[1] - 1, +m[2]) : null;
-      const got = host.stripStartUtcMs;
-      return {gridDate: el ? el.textContent.trim() : null,
-              want: want ? new Date(want).toISOString() : null,
-              got: got ? new Date(got).toISOString() : null,
-              aligned: want !== null && got === want};
+      const c = host && host.querySelector('canvas');
+      const inst = c && window.Chart && window.Chart.getChart ? window.Chart.getChart(c) : null;
+      if (!inst || !inst.data || !inst.data.datasets[0]) return null;
+      const o = host.stripStartUtcMs, dw = host.DAY_WIDTH_PX, DAY = 86400000;
+      if (o === null || !(dw > 0)) return null;
+      const pts = inst.data.datasets[0].data || [];
+      let worst = 0, seen = 0;
+      for (const p of pts) {
+        if (typeof p.x !== 'number' || typeof p.ts !== 'number') continue;
+        const d = new Date(p.ts);
+        const day = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+        const hourFrac = (d.getHours() * 60 + d.getMinutes()) / 1440;
+        const want = ((day - o) / DAY + hourFrac) * dw;
+        worst = Math.max(worst, Math.abs(p.x - want));
+        seen++;
+      }
+      return {n: pts.length, checked: seen, maxErrPx: +worst.toFixed(3),
+              origin: new Date(o).toISOString(),
+              firstX: +pts[0].x.toFixed(2),
+              lastX: +pts[pts.length - 1].x.toFixed(2),
+              axisMax: +inst.scales.x.max.toFixed(2)};
     })(),
     rails: rail.length,
     railsVisible: rail.filter(vis).length,
@@ -158,26 +174,23 @@ MEASURE = r"""
 
 ALIGN_SIM = r"""
 () => {
-  // Simulate the site's own off-by-one: origin one day late and every point one
-  // column to the left (exactly the live state measured 2026-12-16), then let
-  // the extension's own patchCharts() repair it. Proves the correction works on
-  // a page that does NOT naturally have the bug (a fresh load is already aligned).
+  // v1.4.0: the extension must NOT touch the chart's x mapping or its origin.
+  // Call patchCharts() again on a live chart and prove nothing moved.
   const host = document.querySelector('forecast-temp-dewpt-feelslike-chart');
   const c = host && host.querySelector('canvas');
   const inst = c && window.Chart ? window.Chart.getChart(c) : null;
   if (!host || !inst) return JSON.stringify({err: 'no chart'});
-  const dw = host.DAY_WIDTH_PX;
-  const DAY = 86400000;
-  host.stripStartCache = host.stripStartUtcMs + DAY;
-  for (const ds of inst.data.datasets) for (const p of ds.data) p.x -= dw;
-  inst.update('none');
-  const gap = () => +((inst.scales.x.max - inst.data.datasets[0].data.slice(-1)[0].x) / dw).toFixed(3);
-  const before = gap();
+  const before = inst.data.datasets[0].data.map(p => p.x);
+  const originBefore = host.stripStartUtcMs;
   const api = window.__wuFullWidthTail;
   const n = api && api.patchCharts ? api.patchCharts() : -1;
-  const after = gap();
-  return JSON.stringify({before: before, after: after, patched: n,
-                         originNow: new Date(host.stripStartUtcMs).toISOString()});
+  const after = inst.data.datasets[0].data.map(p => p.x);
+  let moved = 0;
+  for (let i = 0; i < Math.min(before.length, after.length); i++) {
+    moved = Math.max(moved, Math.abs(after[i] - before[i]));
+  }
+  return JSON.stringify({movedPx: +moved.toFixed(3), patched: n,
+    nPts: after.length, originUnchanged: host.stripStartUtcMs === originBefore});
 }
 """
 
@@ -229,12 +242,12 @@ def main() -> int:
 
     dw = float(str(on["dayWidth"]).replace("px", "") or 0)
     checks = [
-        ("extension is active on the page", on["marker"] == "1.3.0"),
-        ("chart origin == the strip's first day column",
-         bool(on.get("origin")) and on["origin"].get("aligned") is True),
-        ("a simulated one-day origin drift is repaired by the extension",
-         bool(on.get("alignSim")) and on["alignSim"].get("before", 0) >= 0.9
-         and on["alignSim"].get("after", 9) <= 0.2),
+        ("extension is active on the page", on["marker"] == "1.4.0"),
+        ("chart x mapping is the site's own, anchored on the hourly data",
+         bool(on.get("anchor")) and on["anchor"].get("maxErrPx", 9) <= 0.05),
+        ("re-running the patch never moves a point (no day shift, no origin poke)",
+         bool(on.get("alignSim")) and on["alignSim"].get("movedPx", 9) <= 0.001
+         and on["alignSim"].get("originUnchanged") is True),
         ("chart data reaches the end of the 10-day axis",
          isinstance(on.get("tailGapDays"), (int, float)) and on["tailGapDays"] <= 0.2),
         ("every chart's lockedTail plugin is neutered",

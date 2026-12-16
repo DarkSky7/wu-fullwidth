@@ -54,12 +54,12 @@ def main() -> int:
     print(json.dumps(on, indent=2))
     dw = float(str(on["dayWidth"]).replace("px", "") or 0)
     checks = [
-        ("userscript active on the page", on["marker"] == "1.3.0"),
-        ("chart origin == the strip's first day column",
-         bool(on.get("origin")) and on["origin"].get("aligned") is True),
-        ("a simulated one-day origin drift is repaired by the userscript",
-         bool(on.get("alignSim")) and on["alignSim"].get("before", 0) >= 0.9
-         and on["alignSim"].get("after", 9) <= 0.2),
+        ("userscript active on the page", on["marker"] == "1.4.0"),
+        ("chart x mapping is the site's own, anchored on the hourly data",
+         bool(on.get("anchor")) and on["anchor"].get("maxErrPx", 9) <= 0.05),
+        ("re-running the patch never moves a point (no day shift, no origin poke)",
+         bool(on.get("alignSim")) and on["alignSim"].get("movedPx", 9) <= 0.001
+         and on["alignSim"].get("originUnchanged") is True),
         ("chart data reaches the end of the 10-day axis",
          isinstance(on.get("tailGapDays"), (int, float)) and on["tailGapDays"] <= 0.2),
         ("every chart's lockedTail plugin is neutered",

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WU Full Width",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Removes Weather Underground's right-hand ad rail and the '5 more days with Premium' panel, stretches the 10-day forecast and charts across the full width, and drops the locked-tail smear the site draws over the last day of its charts.",
   "content_scripts": [
     {

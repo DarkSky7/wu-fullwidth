@@ -1,90 +1,58 @@
-/* WU Full Width — chart-tail.js  (MAIN world)   v1.3.0
+/* WU Full Width — chart-tail.js  (MAIN world)   v1.4.0
  *
  * Why this file exists: the site's charts are Chart.js instances living in the
  * PAGE's JS world. A content script runs in an isolated world, so it cannot see
  * window.Chart or the chart instance. This file is registered as a second
  * content script with "world": "MAIN" (Chrome 111+, Firefox 128+) so it can.
  *
- * What it does
- *   1. Neutre the site's `lockedTail` Chart.js plugin. That plugin draws a flat,
- *      multi-pass smear from each dataset's last point out to the axis end. Once
- *      WU Full Width halves the track to the 10 free days, the hourly datasets
- *      (which can stop ~1 day short of the axis) leave that smear covering the
- *      whole tenth day -- the "blur across the charts in the tenth day".
+ * What it does — ONE thing: neuter the site's `lockedTail` Chart.js plugin.
+ *   1. That plugin draws a flat, multi-pass smear from each dataset's LAST point
+ *      out to the axis end (ForecastChartBaseView.drawLockedTail). Once WU Full
+ *      Width halves the track to the 10 free days, the hourly datasets (which can
+ *      stop short of the axis end) leave that smear covering the last day --
+ *      the "blur across the charts in the tenth day".
  *      Measured 2026-12-16 (Brave 159, logged in): datasets ended at x=829 on a
  *      925px track; neutering the plugin dropped the coloured-pixel share of the
  *      last 10% of the canvas from ~6.5% to ~0.5%.
  *
- *   2. Align the chart's time origin with the strip's first day column (v1.3.0).
- *      Why it is needed: the site sets the origin (`stripStartUtcMs`) from the
- *      day of its FIRST FORECAST hourly point, while the day strip comes from the
- *      daily model. Those disagree by a day whenever the daily grid leads with
- *      yesterday's column -- measured live: grid starts "Tue 12/15", hourly
- *      starts "2026-12-16T06:00", so the axis began at 12/16 00:00 and the curve
- *      stopped a whole column short of the right edge even with the smear gone.
- *      Fix: point `stripStartCache` at the grid's first date and shift every
- *      dataset's x by the whole-day difference (+ also clears the cached sun
- *      transitions so the night bands and the "now" line follow). Measured after:
- *      firstX 84.8 -> lastX 921.6 on a 925.45px axis, gap 0.042 day (1 hour, the
- *      last hourly point is 23:00), now-line at 115.4px = column 2, sunrise band
- *      at 26px = column 1 06:44.
+ * v1.3.0 ALSO moved the chart's time origin (stripStartCache) to the day strip's
+ * first column and shifted every point's x to match. That was WRONG and is
+ * reverted here as v1.4.0. What it got wrong:
+ *   - xForTimestamp() maps a point as ((Date.UTC(its day) - stripStartUtcMs)/DAY
+ *     + hourFraction) * dayWidth, and the site derives stripStartUtcMs from the
+ *     FIRST FORECAST HOUR (measureStripStart -> forecastHourlyCollection
+ *     .validTimeLocals[0]). So the site's axis is anchored to the DATA.
+ *   - The day strip is separate markup (forecast-grid) rendered at page load. If
+ *     the page has been open across midnight the strip still leads with
+ *     yesterday's column while the hourly fetch has rolled to today, so the
+ *     strip's labels and the axis disagree by a day.
+ *   - Pointing the origin at the strip's stale label and shifting x by a day made
+ *     every trace sit one day to the RIGHT of its real date and left the first
+ *     column empty -- exactly the "chart has shifted right by one day" report.
+ *     The origin must therefore stay the site's own.
+ *   - The earlier symptom ("the chart stops at day 9") was not a mapping bug at
+ *     all: the datasets are built once per chart build from the hourly fetch that
+ *     happened at page load. A page loaded at 06:00 has 218 points ending 12/25
+ *     07:00 with an axis that runs 10 days from 12/16, so the last column is
+ *     mostly empty until the page is reloaded (a fresh load at 00:00 has 240
+ *     points and fills all ten columns). Nothing to patch; reload the page.
  *
  * The site re-creates charts on re-render and on resize, so this re-runs on a
  * slow interval; a patched plugin is flagged and never re-updated (no redraw
- * loop), and the origin fix is a no-op once applied.
+ * loop). It never touches the chart's data or scale.
  */
 (function () {
   'use strict';
 
-  var VERSION = '1.3.0';
+  var VERSION = '1.4.0';
   var TAGS = [
     'forecast-temp-dewpt-feelslike-chart',
     'forecast-cloud-precip-humidity-chart',
     'forecast-precip-chart',
     'forecast-wind-chart'
   ];
-  var DAY_MS = 86400000;
 
   function noop() {}
-
-  // The strip's first day column as a fake-UTC ms stamp (the site's own
-  // convention: Date.UTC(year, month-1, day) of the local date string).
-  function gridStartUtcMs() {
-    var grid = document.querySelector('forecast-ten-day-view forecast-grid');
-    if (!grid) return null;
-    var el = grid.querySelector('forecast-grid-item .date');
-    if (!el) return null;
-    var m = /(\d{1,2})\s*\/\s*(\d{1,2})/.exec(el.textContent || '');
-    if (!m) return null;
-    var y = new Date().getFullYear();
-    var t = Date.UTC(y, +m[1] - 1, +m[2]);
-    // a January column seen in December belongs to next year
-    if (t - Date.now() < -180 * DAY_MS) t = Date.UTC(y + 1, +m[1] - 1, +m[2]);
-    return t;
-  }
-
-  function alignOrigin(host, inst) {
-    var want = gridStartUtcMs();
-    if (want === null) return 0;
-    var old;
-    try { old = host.stripStartUtcMs; } catch (e) { return 0; }
-    if (!old || old === want) return 0;
-    var shiftDays = (old - want) / DAY_MS;
-    // only a whole-day disagreement is this bug; ignore rounding / clock noise
-    if (Math.abs(shiftDays) < 0.5 || Math.abs(shiftDays) > 3) return 0;
-    var dw = host.DAY_WIDTH_PX || parseFloat(getComputedStyle(host).getPropertyValue('--day-width')) || 0;
-    if (!(dw > 0)) return 0;
-    host.stripStartCache = want;
-    try { host.sunTransitionsCache = undefined; } catch (e) {}
-    var datasets = inst.data && inst.data.datasets ? inst.data.datasets : [];
-    for (var i = 0; i < datasets.length; i++) {
-      var pts = datasets[i].data || [];
-      for (var j = 0; j < pts.length; j++) {
-        if (pts[j] && typeof pts[j].x === 'number') pts[j].x += shiftDays * dw;
-      }
-    }
-    return shiftDays * dw;
-  }
 
   function patchCharts() {
     var Chart = window.Chart;
@@ -99,9 +67,6 @@
       try { inst = Chart.getChart(canvas); } catch (e) { continue; }
       if (!inst || !inst.config) continue;
       var dirty = false;
-
-      if (alignOrigin(host, inst) !== 0) dirty = true;
-
       var plugins = inst.config.plugins || [];
       for (var i = 0; i < plugins.length; i++) {
         var p = plugins[i];
